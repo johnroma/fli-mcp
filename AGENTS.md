@@ -16,8 +16,8 @@ bump twice. This rule does not authorize tagging, publishing, or deployment.
 See `~/projects/STRUCTURE.md` for the full workspace policy.
 
 The JS release manifest is `fli-js/package.json`, not the example manifest.
-The `release-npm.yml` workflow currently bumps it at release time; stop to
-reconcile that behavior before an affected merge. Python versioning is separate.
+The `release-npm.yml` workflow consumes the version already bumped in that PR;
+it must never bump again or push a version commit to main. Python versioning is separate.
 
 ## Cursor Cloud specific instructions
 
@@ -44,7 +44,7 @@ All standard commands are in the `Makefile` and `CLAUDE.md`. Key ones:
 
 ### Releasing
 
-Releases are manual: GitHub Actions → **Release** → Run workflow on `main`,
+Python releases are manual: GitHub Actions → **Release** → Run workflow on `main`,
 choose `bump=patch|minor|major|explicit`. Run with `dry_run=true` first to
 preview. Bump logic is in `scripts/bump_version.py` (testable). See the
 Releasing section in `CLAUDE.md` and the `.github/workflows/release*.yml`

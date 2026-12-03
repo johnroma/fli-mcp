@@ -3,22 +3,8 @@ name: Release npm
 on:
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'Version bump type'
-        required: true
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
-          - explicit
-      version:
-        description: 'Explicit version when bump=explicit (e.g. 0.2.0)'
-        required: false
-        type: string
       dry_run:
-        description: 'Dry run: compute version + notes without committing/tagging/releasing'
+        description: 'Dry run: read committed version + notes without tagging/releasing'
         required: false
         default: false
         type: boolean
@@ -32,6 +18,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       new: ${{ steps.version.outputs.new }}
@@ -41,7 +28,7 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -55,34 +42,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Compute next version
+      - name: Read committed npm version (same-PR bump)
         id: version
-        env:
-          BUMP: ${{ inputs.bump }}
-          EXPLICIT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "$BUMP" = "explicit" ]; then
-            if [ -z "$EXPLICIT_VERSION" ]; then
-              echo "::error::bump=explicit requires a 'version' input"
-              exit 1
-            fi
-            python scripts/bump_version.py \
-              --package-json fli-js/package.json \
-              --explicit "$EXPLICIT_VERSION" \
-              --tag-prefix fli-js-v \
-              --github-output
-          else
-            python scripts/bump_version.py \
-              --package-json fli-js/package.json \
-              --bump "$BUMP" \
-              --tag-prefix fli-js-v \
-              --github-output
-          fi
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          version = json.loads(Path("fli-js/package.json").read_text())["version"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+              raise SystemExit("Expected stable SemVer from the reviewed package.json")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"current={version}\nnew={version}\ntag=fli-js-v{version}\n")
+          PY
 
       - name: Verify tag doesn't already exist
         env:
@@ -136,57 +107,11 @@ jobs:
           cat release_notes.md
           echo "----------------------------"
 
-      - name: Update fli-js/package.json version
-        if: ${{ !inputs.dry_run }}
-        env:
-          BUMP: ${{ inputs.bump }}
-          EXPLICIT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$BUMP" = "explicit" ]; then
-            python scripts/bump_version.py \
-              --package-json fli-js/package.json \
-              --explicit "$EXPLICIT_VERSION" \
-              --tag-prefix fli-js-v \
-              --write
-          else
-            python scripts/bump_version.py \
-              --package-json fli-js/package.json \
-              --bump "$BUMP" \
-              --tag-prefix fli-js-v \
-              --write
-          fi
-
-      - name: Refresh bun.lock
-        if: ${{ !inputs.dry_run }}
-        working-directory: fli-js
-        run: bun install
-
-      - name: Commit and tag
+      - name: Tag reviewed commit
         if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          git add fli-js/package.json fli-js/bun.lock
-          if git diff --cached --quiet; then
-            echo "::error::No version changes staged; aborting."
-            exit 1
-          fi
-          git commit -m "chore(release): ${TAG}"
-          git tag -a "${TAG}" -m "Release ${TAG}"
-
-      - name: Push commit to main
-        if: ${{ !inputs.dry_run }}
-        run: |
-          for attempt in 1 2 3 4; do
-            if git push origin "HEAD:main"; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 4 ]; then
-              echo "::error::git push of release commit failed after 4 attempts; nothing was pushed"
-              exit 1
-            fi
-            sleep $((2 ** attempt))
-          done
+        run: git tag -a "${TAG}" -m "Release ${TAG}"
 
       - name: Push tag
         if: ${{ !inputs.dry_run }}
@@ -199,8 +124,8 @@ jobs:
             fi
             if [ "$attempt" -eq 4 ]; then
               echo "::error::Tag push failed after 4 attempts."
-              echo "::error::The release commit was already pushed to main; recover by running:"
-              echo "::error::  git fetch origin && git push origin ${TAG}"
+              echo "::error::No version commit was created. Recover the reviewed tag with:"
+              echo "::error::  git push origin ${TAG}"
               echo "::error::then create the GitHub Release for ${TAG} manually (publish-npm.yml will fire)."
               exit 1
             fi
@@ -234,7 +159,7 @@ jobs:
             echo "### Dry run (fli-js / npm)"
             echo
             echo "- Current version: \`${CURRENT}\`"
-            echo "- Next version: \`${NEW_VERSION}\`"
+            echo "- Reviewed release version (no bump): \`${NEW_VERSION}\`"
             echo "- Tag to create: \`${TAG}\`"
             echo
             echo "### Release notes preview"
@@ -248,6 +173,8 @@ jobs:
     uses: ./.github/workflows/publish-npm.yml
     with:
       environment: npm
+      ref: ${{ github.sha }}
+      expected_version: ${{ needs.release.outputs.new }}
     permissions:
       contents: read
       id-token: write
