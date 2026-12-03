@@ -1,5 +1,24 @@
 # CLAUDE.md
 
+## Hard rule: SemVer on every merge to main
+
+**Do not merge a PR into `main` in John's workspaces unless that same PR bumps
+`version` in the applicable JavaScript/TypeScript app or release `package.json`.**
+Use patch for fixes and maintenance (including docs, tests, CI, and internal
+changes), minor for backward-compatible features, and major for breaking changes.
+Use the latest remote `main` as the baseline and recalculate if it advances.
+Keep affected lockfile metadata in sync; don't bump unrelated packages or runtime
+copies. No applicable manifest means no bump is needed.
+
+If a separate release PR or a post-merge release workflow conflicts with this
+rule, stop the merge and reconcile it with John first. Don't bypass checks or
+bump twice. This rule does not authorize tagging, publishing, or deployment.
+See `~/projects/STRUCTURE.md` for the full workspace policy.
+
+The JS release manifest is `fli-js/package.json`, not the example manifest.
+The `release-npm.yml` workflow currently bumps it at release time; stop to
+reconcile that behavior before an affected merge. Python versioning is separate.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview
@@ -184,6 +203,9 @@ manual `workflow_dispatch` → bump → tag → GitHub Release → publish.
 `bump=patch|minor|major|explicit`; the workflow bumps `pyproject.toml`,
 refreshes `uv.lock`, commits + tags `vX.Y.Z` + creates a GitHub Release,
 then calls `publish.yml` to upload to PyPI via Trusted Publishing.
+
+**Merge blocker:** In John’s workspace, reconcile this npm workflow
+with the same-PR `fli-js/package.json` rule above before merging.
 
 **npm** is cut via `.github/workflows/release-npm.yml`
 (Actions → Release npm → Run workflow on `main`). Same bump options;
