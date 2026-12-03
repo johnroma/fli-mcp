@@ -1,5 +1,24 @@
 # CLAUDE.md
 
+## Hard rule: SemVer on every merge to main
+
+**Do not merge a PR into `main` in John's workspaces unless that same PR bumps
+`version` in the applicable JavaScript/TypeScript app or release `package.json`.**
+Use patch for fixes and maintenance (including docs, tests, CI, and internal
+changes), minor for backward-compatible features, and major for breaking changes.
+Use the latest remote `main` as the baseline and recalculate if it advances.
+Keep affected lockfile metadata in sync; don't bump unrelated packages or runtime
+copies. No applicable manifest means no bump is needed.
+
+If a separate release PR or a post-merge release workflow conflicts with this
+rule, stop the merge and reconcile it with John first. Don't bypass checks or
+bump twice. This rule does not authorize tagging, publishing, or deployment.
+See `~/projects/STRUCTURE.md` for the full workspace policy.
+
+The JS release manifest is `fli-js/package.json`, not the example manifest.
+The `release-npm.yml` workflow consumes the version already bumped in that PR;
+it must never bump again or push a version commit to main. Python versioning is separate.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview
@@ -176,8 +195,8 @@ server-side; the data is not displayed in the current release.
 ## Releasing
 
 The Python (`flights` on PyPI) and JavaScript (`fli-js` on npm) packages
-are versioned and released **independently**, but with the same shape:
-manual `workflow_dispatch` → bump → tag → GitHub Release → publish.
+are versioned and released **independently**. Both releases require a separate,
+explicit manual `workflow_dispatch`; merging a PR does not authorize a release.
 
 **PyPI** is cut via `.github/workflows/release.yml`
 (Actions → Release → Run workflow on `main`). Choose
@@ -186,14 +205,15 @@ refreshes `uv.lock`, commits + tags `vX.Y.Z` + creates a GitHub Release,
 then calls `publish.yml` to upload to PyPI via Trusted Publishing.
 
 **npm** is cut via `.github/workflows/release-npm.yml`
-(Actions → Release npm → Run workflow on `main`). Same bump options;
-the workflow bumps `fli-js/package.json`, refreshes `fli-js/bun.lock`,
-commits + tags `fli-js-vX.Y.Z` + creates a GitHub Release, then calls
+(Actions → Release npm → Run workflow on `main`). The version and any affected
+lock metadata must already be reviewed in the same PR. The workflow reads that
+committed version without bumping, installing, or pushing a version commit;
+it tags `fli-js-vX.Y.Z` on the checked-out main commit, creates a GitHub Release, then calls
 `publish-npm.yml` to build (`tsc -p tsconfig.build.json`) and upload to
 npm with `--provenance` (uses the `NPM_TOKEN` secret).
 
 Always run with `dry_run=true` first to preview the version and release
-notes. The version-bump logic lives in `scripts/bump_version.py` (covered
+notes. The Python release version-bump logic lives in `scripts/bump_version.py` (covered
 by `tests/scripts/test_bump_version.py`); the same script handles both
 `pyproject.toml` (via `--pyproject`) and `package.json` (via
 `--package-json`), and the tag prefix is controlled by `--tag-prefix`.

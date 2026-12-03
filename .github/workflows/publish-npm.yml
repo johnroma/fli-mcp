@@ -15,6 +15,14 @@ on:
         - npm
   workflow_call:
     inputs:
+      ref:
+        description: 'Immutable release SHA supplied by release-npm.yml'
+        required: false
+        type: string
+      expected_version:
+        description: 'Reviewed package version supplied by release-npm.yml'
+        required: false
+        type: string
       environment:
         description: 'Environment to publish to (npm or dry-run)'
         required: false
@@ -37,6 +45,8 @@ jobs:
         working-directory: fli-js
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -76,6 +86,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -108,11 +120,16 @@ jobs:
           fi
 
       - name: Inspect packed contents
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
           npm pack --dry-run --json > /tmp/pack.json
           python3 - <<'PY'
-          import json, sys
-          d = json.load(open("/tmp/pack.json"))[0]
+          import json, os
+          d = json.load(open(os.environ.get("PACK_JSON", "/tmp/pack.json")))[0]
+          expected = os.environ.get("EXPECTED_VERSION", "")
+          if expected and d["version"] != expected:
+              raise SystemExit("Packed version does not match reviewed release")
           files = [f["path"] for f in d["files"]]
           assert any(p.startswith("dist/") for p in files), f"no dist/ files in tarball: {files}"
           assert "package.json" in files
