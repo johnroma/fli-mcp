@@ -108,9 +108,7 @@ The TypeScript port uses native `fetch` (Bun's built-in) and replaces
 ```ts
 import { Client, SearchFlights } from "fli-js";
 
-const search = new SearchFlights(
-  new Client({ proxy: "http://user:pass@proxy.example.com:8080" }),
-);
+const search = new SearchFlights(new Client({ proxy: "http://user:pass@proxy.example.com:8080" }));
 ```
 
 Set the per-request timeout with `FLI_TIMEOUT=30` (seconds) or via the

@@ -6,20 +6,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "punitarani"
+    open-pull-requests-limit: 3
     commit-message:
       prefix: "deps"
       include: "scope"
     groups:
       dev-dependencies:
+        update-types: [minor, patch]
         patterns:
           - "pytest*"
           - "ruff*"
           - "mkdocs*"
           - "mkdocstrings*"
       production-dependencies:
+        update-types: [minor, patch]
         patterns:
           - "fastapi*"
           - "pydantic*"
@@ -35,21 +35,20 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
-    reviewers:
-      - "punitarani"
     commit-message:
       prefix: "ci"
       include: "scope"
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
 
-  # Enable version updates for the fli-js (npm) package
+  # Daily ncu owns npm version updates; security PRs have a separate limit.
   - package-ecosystem: "npm"
     directory: "/fli-js"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
-    reviewers:
-      - "punitarani"
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "deps"
       include: "scope"

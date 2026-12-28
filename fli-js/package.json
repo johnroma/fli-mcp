@@ -1,6 +1,6 @@
 {
   "name": "fli-js",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "TypeScript port of the fli library: programmatic access to Google Flights data through direct API interaction.",
   "type": "module",
   "main": "./dist/index.js",
@@ -78,13 +78,13 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.15",
-    "@types/bun": "^1.1.14",
-    "@types/node": "^26.1.1",
-    "oxlint": "^1.66.0",
-    "typescript": "^7.0.2"
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2"
   }
 }
