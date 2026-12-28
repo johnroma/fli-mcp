@@ -87,16 +87,17 @@ def test_multi_command_handles_timeout_cleanly(runner, monkeypatch, tmp_path):
 
     monkeypatch.setattr("curl_cffi.requests.Session.post", fake_post)
 
+    departure = datetime.now().date() + timedelta(days=30)
     result = runner.invoke(
         app,
         [
             "multi",
             "-l",
-            "SEA,NRT,2026-12-26",
+            f"SEA,NRT,{departure}",
             "-l",
-            "NRT,HKG,2026-12-30",
+            f"NRT,HKG,{departure + timedelta(days=4)}",
             "-l",
-            "HKG,SEA,2027-01-05",
+            f"HKG,SEA,{departure + timedelta(days=10)}",
         ],
     )
 
