@@ -78,27 +78,19 @@ def test_report_cli_error_returns_typer_exit_and_writes_log(tmp_path, capsys):
     assert len(log_files) == 1
 
 
-def test_multi_command_handles_timeout_cleanly(runner, monkeypatch, tmp_path):
-    """A curl timeout inside `multi` should produce a clean message + log file."""
+def test_flights_command_handles_timeout_cleanly(runner, monkeypatch, tmp_path):
+    """A curl timeout inside `flights` should produce a clean message + log file."""
     from curl_cffi.requests import exceptions as curl_exc
 
-    def fake_post(self, url, **kwargs):
+    def fake_get(self, url, **kwargs):
         raise curl_exc.Timeout("curl: (28) timed out", 28, None)
 
-    monkeypatch.setattr("curl_cffi.requests.Session.post", fake_post)
+    monkeypatch.setattr("curl_cffi.requests.Session.get", fake_get)
 
     departure = datetime.now().date() + timedelta(days=30)
     result = runner.invoke(
         app,
-        [
-            "multi",
-            "-l",
-            f"SEA,NRT,{departure}",
-            "-l",
-            f"NRT,HKG,{departure + timedelta(days=4)}",
-            "-l",
-            f"HKG,SEA,{departure + timedelta(days=10)}",
-        ],
+        ["flights", "SEA", "NRT", departure.isoformat()],
     )
 
     assert result.exit_code == 1

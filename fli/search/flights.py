@@ -1,9 +1,7 @@
 """Flight search orchestrator.
 
-A thin wrapper around the FlightsFrontendService's ``GetShoppingResults``
-and ``GetBookingResults`` endpoints. Response decoding lives in
-:mod:`fli.search._decoders`; wire framing lives in :mod:`fli.search._wire`;
-URL parameter construction lives in :mod:`fli.search._urls`.
+Flight results come from the public Google Flights search page. Booking
+continues to use its separate endpoint.
 """
 
 from __future__ import annotations
@@ -12,28 +10,32 @@ import json
 import logging
 import urllib.parse
 from copy import deepcopy
+from urllib.parse import urlsplit
 
 from fli.models import (
     BookingOption,
     FlightResult,
     FlightSearchFilters,
 )
-from fli.models.google_flights.base import TripType
+from fli.models.google_flights.base import SortBy, TripType
 from fli.search._concurrency import parallel_map
 from fli.search._decoders import (
     _try_parse_booking_row,  # noqa: F401 — back-compat re-export for tests
     parse_booking_chunk,
     parse_flight_row,
 )
+from fli.search._tfs import (
+    apply_client_side_filters,
+    build_tfs,
+    extract_payload,
+    page_url,
+    unsupported_filters,
+)
 from fli.search._urls import with_locale_params
 from fli.search._urls import with_locale_params as _with_locale_params  # noqa: F401
-from fli.search._wire import (
-    describe_response_error,
-    find_response_error,
-    iter_wrb_chunks,
-    parse_first_wrb_payload,
-)
+from fli.search._wire import iter_wrb_chunks
 from fli.search.client import get_client
+from fli.search.exceptions import SearchHTTPError
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +50,11 @@ class SearchParseError(Exception):
 
 
 class SearchFlights:
-    """Flight search via Google Flights' FlightsFrontendService API.
+    """Flight search via the public Google Flights results page.
 
     Public surface:
 
-    - :meth:`search` — issue a GetShoppingResults call and return the
-      parsed flights.
+    - :meth:`search` reads flight results embedded in the public page.
     - :meth:`get_booking_options` — follow up with GetBookingResults to
       surface bookable fares for a selected itinerary. See the method
       docstring for the live-token limitation.
@@ -126,6 +127,12 @@ class SearchFlights:
             Exception: HTTP failure or unparseable response.
 
         """
+        self._last_session_id = None
+        unsupported = unsupported_filters(filters)
+        if unsupported:
+            raise SearchParseError(
+                f"Google Flights' public page does not support: {', '.join(unsupported)}"
+            )
         flights = self._fetch_flights(
             filters,
             currency=currency,
@@ -155,7 +162,7 @@ class SearchFlights:
         country: str | None,
         capture_session: bool,
     ) -> list[FlightResult] | None:
-        """Issue one ``GetShoppingResults`` call and decode the flight rows.
+        """Fetch one search page and decode the flight rows.
 
         ``capture_session`` controls whether the response's session id is
         written back to ``self._last_session_id``. Only the top-level
@@ -165,64 +172,36 @@ class SearchFlights:
         because the user-visible session id should describe the original
         shopping query, not whichever expansion completed last.
         """
-        # Clear accumulated Google cookies before every search. The long-running
-        # MCP server reuses a curl_cffi Session per thread; cookies from prior
-        # responses accumulate and eventually trigger Google's anti-abuse layer
-        # (status 13 INTERNAL in the wrb.fr envelope). Starting each search
-        # with a clean cookie jar is the simplest and most reliable mitigation.
-        self.client.clear_cookies()
-
-        encoded = filters.encode()
-        url = with_locale_params(self.BASE_URL, currency, language, country)
-
-        logger.debug("GET_SHOPPING_RESULTS url=%s f.req=%s...", url, encoded[:120])
-
-        response = self.client.post(
-            url=url,
-            data=f"f.req={encoded}",
-            impersonate="chrome",
-            allow_redirects=True,
-        )
-        response.raise_for_status()
-
-        logger.debug(
-            "Google response status=%s content-type=%s body_len=%s body_head=%.300s",
-            response.status_code,
-            response.headers.get("content-type", "?"),
-            len(response.text),
-            response.text[:300],
-        )
-
-        inner = parse_first_wrb_payload(response.text)
-        if inner is None:
-            # A null inner payload can mean "no flights matched" — but it can
-            # also mean Google answered HTTP 200 with an error envelope.
-            error = find_response_error(response.text)
-            if error is not None:
-                logger.error(
-                    (
-                        "Google error envelope detected (code=%s type=%s). "
-                        "Full body (first 4000 chars):\n%s"
-                    ),
-                    error[0],
-                    error[1],
-                    response.text[:4000],
+        url = page_url(build_tfs(filters), currency, language, country)
+        response = self.client.get_search_page(url)
+        if 300 <= response.status_code < 400:
+            target = urlsplit(response.headers.get("location", ""))
+            if target.hostname == "consent.google.com":
+                message = (
+                    "Google Flights requires a cookie preference. "
+                    "Set FLI_SOCS_COOKIE to your Google SOCS preference "
+                    "or search on Google Flights."
                 )
-                raise SearchParseError(describe_response_error(*error))
-            logger.debug("No inner payload and no error envelope — Google returned empty results")
-            return None
+            else:
+                message = f"Google Flights redirected the search (HTTP {response.status_code})."
+            raise SearchHTTPError(message, status_code=response.status_code)
+        inner = extract_payload(response.text)
+        if inner is None:
+            raise SearchParseError(
+                "Google Flights' search page returned no readable results payload."
+            )
 
         if capture_session:
             self._capture_session_id(inner)
 
-        try:
-            flights_raw = [
-                item for i in (2, 3) if isinstance(inner[i], list) for item in inner[i][0]
-            ]
-        except (IndexError, TypeError) as e:
-            raise SearchParseError(
-                f"Shopping response shape changed — no flights array at inner[2]/[3]: {e}"
-            ) from e
+        if not isinstance(inner, list) or len(inner) < 4:
+            raise SearchParseError("Shopping response shape changed — missing flight result groups")
+        flights_raw = [
+            row
+            for group in inner[2:4]
+            if isinstance(group, list) and group and isinstance(group[0], list)
+            for row in group[0]
+        ]
 
         flights: list[FlightResult] = []
         # Bounded ring of unique failure reasons — we only surface the
@@ -253,6 +232,23 @@ class SearchFlights:
                 f"Google response shape may have changed (sample reasons: {sample})"
             )
 
+        flights = apply_client_side_filters(flights, filters)
+        if filters.sort_by == SortBy.CHEAPEST:
+            flights.sort(key=lambda flight: (flight.price is None, flight.price))
+        elif filters.sort_by == SortBy.DURATION:
+            flights.sort(key=lambda flight: (flight.duration is None, flight.duration))
+        elif filters.sort_by == SortBy.DEPARTURE_TIME:
+            flights.sort(
+                key=lambda flight: flight.legs[0].departure_datetime.timestamp()
+                if flight.legs
+                else float("inf")
+            )
+        elif filters.sort_by == SortBy.ARRIVAL_TIME:
+            flights.sort(
+                key=lambda flight: flight.legs[-1].arrival_datetime.timestamp()
+                if flight.legs
+                else float("inf")
+            )
         return flights or None
 
     def get_booking_options(

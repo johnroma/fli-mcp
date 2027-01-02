@@ -163,6 +163,19 @@ class Client:
     )
     def get(self, url: str, **kwargs: Any) -> Response:
         """Make a rate-limited GET request with automatic retries."""
+        return self._get(url, **kwargs)
+
+    def get_search_page(self, url: str) -> Response:
+        """Fetch one public search page, leaving redirects and retries to the caller."""
+        if not url.startswith("https://www.google.com/travel/flights?"):
+            raise ValueError("Expected a Google Flights search URL")
+        preference = os.environ.get("FLI_SOCS_COOKIE")
+        cookies = {"SOCS": preference} if preference else None
+        return self._get(
+            url, allow_redirects=False, cookies=cookies, headers={"accept": "text/html"}
+        )
+
+    def _get(self, url: str, **kwargs: Any) -> Response:
         self._rate_limiter.acquire()
         kwargs.setdefault("timeout", REQUEST_TIMEOUT)
         try:
