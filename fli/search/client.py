@@ -23,7 +23,10 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin, urlsplit
 
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
@@ -56,8 +59,23 @@ else:
 client: Client | None = None
 _client_lock = threading.Lock()
 
-# Google's published ceiling.
 DEFAULT_CALLS_PER_SECOND = 10
+MIN_SEARCH_COOLDOWN_SECONDS = 10 * 60
+
+
+def _search_resume_time(retry_after: str | None) -> float:
+    pause = MIN_SEARCH_COOLDOWN_SECONDS
+    hint = (retry_after or "").strip()
+    if hint:
+        try:
+            if hint.isascii() and hint.isdecimal():
+                pause = max(pause, float(int(hint)))
+            else:
+                pause = max(pause, parsedate_to_datetime(hint).timestamp() - time.time())
+        except (OverflowError, OSError, TypeError, ValueError):
+            pass
+    return time.monotonic() + pause
+
 
 # Request timeout in seconds.  Override with the FLI_TIMEOUT env var.
 DEFAULT_TIMEOUT: float = 60.0
@@ -110,6 +128,8 @@ class Client:
     ):
         """Initialise the shared rate limiter and per-thread session storage."""
         self._sessions = threading.local()
+        self._search_page_lock = threading.Lock()
+        self._search_cooldown: tuple[float, int] | None = None
         self._rate_limiter = TokenBucketRateLimiter(calls=calls_per_second, period=1.0)
 
     def _session(self) -> Session:
@@ -163,6 +183,44 @@ class Client:
     )
     def get(self, url: str, **kwargs: Any) -> Response:
         """Make a rate-limited GET request with automatic retries."""
+        return self._get(url, **kwargs)
+
+    def get_search_page(self, url: str) -> Response:
+        """Fetch one public search page, leaving redirects and retries to the caller."""
+        if not url.startswith("https://www.google.com/travel/flights?"):
+            raise ValueError("Expected a Google Flights search URL")
+        # Keep the check and fetch under one lock so a queued search sees
+        # any cooldown set by the current request before it sends its own.
+        with self._search_page_lock:
+            if self._search_cooldown and time.monotonic() < self._search_cooldown[0]:
+                raise SearchHTTPError(
+                    "Google Flights searches are cooling down after an upstream restriction.",
+                    status_code=self._search_cooldown[1],
+                )
+            preference = os.environ.get("FLI_SOCS_COOKIE")
+            cookies = {"SOCS": preference} if preference else None
+            try:
+                response = self._get(
+                    url, allow_redirects=False, cookies=cookies, headers={"accept": "text/html"}
+                )
+            except SearchHTTPError as error:
+                if error.status_code == 429:
+                    self._search_cooldown = (_search_resume_time(error.retry_after), 429)
+                raise
+            if 300 <= response.status_code < 400:
+                target = urlsplit(urljoin(url, response.headers.get("location", "")))
+                if target.hostname == "www.google.com" and target.path.startswith("/sorry/"):
+                    hint = response.headers.get("Retry-After")
+                    self._search_cooldown = (_search_resume_time(hint), response.status_code)
+                    raise SearchHTTPError(
+                        "Google Flights requires automated-traffic verification. "
+                        "Wait before retrying.",
+                        status_code=response.status_code,
+                        retry_after=hint,
+                    )
+            return response
+
+    def _get(self, url: str, **kwargs: Any) -> Response:
         self._rate_limiter.acquire()
         kwargs.setdefault("timeout", REQUEST_TIMEOUT)
         try:
@@ -226,9 +284,11 @@ def _wrap_request_error(method: str, url: str, exc: BaseException) -> SearchClie
     if isinstance(exc, curl_exc.HTTPError):
         response = getattr(exc, "response", None)
         status = getattr(response, "status_code", None)
+        headers = getattr(response, "headers", None)
         return SearchHTTPError(
             _describe_http_error(status, response),
             status_code=status,
+            retry_after=headers.get("Retry-After") if headers is not None else None,
         )
     # Anything else (including bare CurlError) — keep a clean message but
     # preserve the original via ``__cause__`` so logs still show details.
@@ -273,8 +333,7 @@ def _describe_http_error(status: int | None, response: object) -> str:
         return (
             f"Google Flights blocked the request as automated traffic{suffix}: it "
             "served a CAPTCHA 'unusual traffic from your computer network' page. "
-            "The block expires shortly after requests stop - reduce request volume "
-            "and parallelism, then wait before retrying."
+            "Wait before making another automated request."
         )
 
     snippet = _visible_text(body)

@@ -268,28 +268,16 @@ class TestParsePriceInfo:
 class TestSearchParseErrorMessage:
     """SearchParseError surfaces sample reasons when every row fails."""
 
-    def _client_with_canned_response(self, body: str) -> SearchFlights:
-        from unittest.mock import patch
+    def _client_with_canned_response(self, body: str, monkeypatch) -> SearchFlights:
+        from types import SimpleNamespace
 
         sf = SearchFlights()
-
-        def _fake_post(url, data, **kwargs):  # noqa: ANN001
-            return type(
-                "R",
-                (),
-                {
-                    "content": body.encode("utf-8"),
-                    "text": body,
-                    "raise_for_status": lambda self: None,
-                },
-            )()
-
-        patcher = patch.object(sf.client, "post", side_effect=_fake_post)
-        patcher.start()
+        response = SimpleNamespace(status_code=200, text=body)
+        monkeypatch.setattr(sf.client, "get_search_page", lambda url: response)
         return sf
 
     def _build_response(self, rows: list) -> str:
-        """Wrap ``rows`` in a minimal but parser-valid wrb.fr response."""
+        """Wrap ``rows`` in the inline search-page data."""
         import json
 
         # ``_capture_session_id`` reads ``inner[0][4]`` — give it a
@@ -302,10 +290,13 @@ class TestSearchParseErrorMessage:
             [[*rows]],
             None,
         ]
-        outer = [["wrb.fr", None, json.dumps(inner, separators=(",", ":"))]]
-        return ")]}'\n\n" + json.dumps(outer)
+        data = json.dumps(inner, separators=(",", ":"))
+        return (
+            "<script>AF_initDataCallback({key: 'ds:1', "
+            f"data:{data}, sideChannel: {{}}}});</script>"
+        )
 
-    def test_error_includes_sample_failure_reasons(self):
+    def test_error_includes_sample_failure_reasons(self, monkeypatch):
         """When all rows fail, the error message names what went wrong."""
         from fli.search.flights import SearchParseError
 
@@ -314,7 +305,7 @@ class TestSearchParseErrorMessage:
         bad_row = [None, [[None, "not-a-number"]]]
         body = self._build_response([bad_row, bad_row, bad_row])
 
-        sf = self._client_with_canned_response(body)
+        sf = self._client_with_canned_response(body, monkeypatch)
         filters = FlightSearchFilters(
             passenger_info=PassengerInfo(adults=1),
             flight_segments=[
@@ -328,13 +319,13 @@ class TestSearchParseErrorMessage:
         with pytest.raises(SearchParseError, match="sample reasons:.*not numeric"):
             sf.search(filters)
 
-    def test_error_dedups_repeated_reasons(self):
+    def test_error_dedups_repeated_reasons(self, monkeypatch):
         """Identical failure messages collapse to a single sample."""
         from fli.search.flights import SearchParseError
 
         bad_row = [None, [[None, "not-a-number"]]]
         body = self._build_response([bad_row] * 10)
-        sf = self._client_with_canned_response(body)
+        sf = self._client_with_canned_response(body, monkeypatch)
         filters = FlightSearchFilters(
             passenger_info=PassengerInfo(adults=1),
             flight_segments=[

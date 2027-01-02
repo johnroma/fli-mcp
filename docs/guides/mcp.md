@@ -62,6 +62,17 @@ Add this configuration to your `claude_desktop_config.json`:
 
 ### `search_flights`
 
+Flight searches read fares embedded in Google's public search page, following the
+[original FLI transport change](https://github.com/punitarani/fli/pull/230).
+One-way and round-trip searches use this transport. A client requests one page
+at a time. HTTP 429 or an automated-traffic verification redirect pauses queued
+and new searches for at least ten minutes, or longer when Google sends a longer
+`Retry-After` value.
+Multi-city fares and some filters, such as baggage and emissions, require Google
+Flights directly. If Google asks for a cookie preference, make the preference
+choice in Google Flights and set `FLI_SOCS_COOKIE` to the resulting `SOCS` value.
+
+
 Search for flights between two airports on a specific date.
 
 **Parameters:**
