@@ -192,10 +192,10 @@ def test_flights_command_json_error_includes_log_path(runner, monkeypatch, tmp_p
 
     from curl_cffi.requests import exceptions as curl_exc
 
-    def fake_post(self, url, **kwargs):
+    def fake_get(self, url, **kwargs):
         raise curl_exc.ConnectionError("dns lookup failed", 6, None)
 
-    monkeypatch.setattr("curl_cffi.requests.Session.post", fake_post)
+    monkeypatch.setattr("curl_cffi.requests.Session.get", fake_get)
 
     # Keep validation from masking the mocked connection failure as this test ages.
     travel_date = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")

@@ -24,7 +24,10 @@ class SearchConnectionError(SearchClientError):
 class SearchHTTPError(SearchClientError):
     """Google Flights returned a non-2xx HTTP response."""
 
-    def __init__(self, message: str, *, status_code: int | None = None):
+    def __init__(
+        self, message: str, *, status_code: int | None = None, retry_after: str | None = None
+    ):
         """Store the HTTP status alongside the message for richer logging."""
         super().__init__(message)
         self.status_code = status_code
+        self.retry_after = retry_after
